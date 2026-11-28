@@ -1,26 +1,31 @@
-from odoo import http
-from odoo.http import request, Response
 import base64
+
+from odoo import _, http
+from odoo.exceptions import ValidationError
+from odoo.http import request
+
 
 class VideoThumbnailController(http.Controller):
 
-    @http.route('/api/upload_video', type='http', auth='public', methods=['POST'], csrf=False)
+    @http.route('/api/upload_video', type='http', auth='bearer', methods=['POST'], csrf=False)
     def upload_video(self, **kwargs):
-        video_file = kwargs.get('video_file')
-        video_file_name = kwargs.get('video_file_name')
+        if not request.env.user.has_group('base.group_user'):
+            return request.make_json_response({'status': 'error', 'message': _('Internal users only.')}, status=403)
 
-        # Validate input
-        if not video_file or not video_file_name:
-            return {'status': 'error', 'message': 'Missing video file or name'}
+        upload = request.httprequest.files.get('video_file')
+        name = request.httprequest.form.get('video_file_name')
+        content = upload.read() if upload else None
+        if not content or not name:
+            return request.make_json_response({'status': 'error', 'message': _('Missing video file or name.')}, status=400)
 
-        # Create a new channel video record
-        record = request.env['channel.video'].create({
-            'name': video_file_name,
-            'video_file': base64.b64encode(video_file.read()).decode('utf-8'),
-            'video_file_name': video_file_name,
-        })
-
-        # Generate video properties
-        record.action_generate_video_properties()
-
-        return "Success"
+        try:
+            with request.env.cr.savepoint():
+                video = request.env['channel.video'].create({
+                    'name': name,
+                    'video_file_name': name,
+                    'video_file': base64.b64encode(content),
+                })
+                video.action_generate_video_properties()
+        except ValidationError as error:
+            return request.make_json_response({'status': 'error', 'message': str(error)}, status=400)
+        return 'Success'

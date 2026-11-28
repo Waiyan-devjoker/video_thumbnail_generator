@@ -1,10 +1,15 @@
-from odoo import models, fields, api
 import base64
-import cv2
-import tempfile
-import os
-from PIL import Image
+import math
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import cv2
+from PIL import Image
+
+from odoo import _, fields, models
+from odoo.exceptions import ValidationError
+
 
 class ChannelVideo(models.Model):
     _name = 'channel.video'
@@ -18,45 +23,40 @@ class ChannelVideo(models.Model):
     video_duration = fields.Char(string='Video Duration')
 
     def action_generate_video_properties(self):
-        for record in self:
+        for record in self.with_context(bin_size=False):
             if not record.video_file:
-                continue  # Skip if there's no video file
+                continue
 
-            # Decode the base64 video file and write to a temporary file
             video_data = base64.b64decode(record.video_file)
+            with TemporaryDirectory() as directory:
+                path = Path(directory) / 'video.mp4'
+                path.write_bytes(video_data)
+                capture = cv2.VideoCapture(str(path))
+                try:
+                    if not capture.isOpened():
+                        raise ValidationError(_('Could not open the video file.'))
+                    fps = capture.get(cv2.CAP_PROP_FPS)
+                    count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+                    if fps <= 0 or count <= 0 or not math.isfinite(count / fps):
+                        raise ValidationError(_('Could not determine the video duration.'))
+                    duration = int(count / fps)
+                    if count > fps:
+                        capture.set(cv2.CAP_PROP_POS_MSEC, 1000)
+                    success, frame = capture.read()
+                    if not success:
+                        capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        success, frame = capture.read()
+                    if not success:
+                        raise ValidationError(_('Could not read a frame from the video.'))
+                finally:
+                    capture.release()
 
-            # write to a temporary file custom location
-            # temp_dir = '/'  # Change to your local temp directory
-            # temp_video_path = os.path.join(temp_dir, f"{record.name}.mp4")  # Use a unique name
-            # with open(temp_video_path, 'wb') as temp_video_file:
-            #     temp_video_file.write(video_data)
-
-            # write to a temporary file system location
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as temp_video_file:
-                temp_video_file.write(video_data)
-                temp_video_path = temp_video_file.name
-
-            # Open the video and extract properties
-            cap = cv2.VideoCapture(temp_video_path)
-            if not cap.isOpened():
-                raise ValueError("Could not open the video file.")
-
-            # Calculate duration, file size, and thumbnail
-            fps = cap.get(cv2.CAP_PROP_FPS) or 1  # Avoid division by zero
-            frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-            duration = frame_count / fps
-            record.video_duration = f"{int(duration // 60)}:{int(duration % 60):02d}"
-            record.video_file_size = f"{round(os.path.getsize(temp_video_path) / (1024 * 1024), 2)} MB"
-
-            # Generate thumbnail
-            cap.set(cv2.CAP_PROP_POS_MSEC, 1000)  # Set to 1 second
-            success, frame = cap.read()
-            if success:
-                img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-                img = img.resize((700, int(700 * (img.height / img.width))), Image.LANCZOS)
-                buffered = BytesIO()
-                img.save(buffered, format="JPEG")
-                record.video_thumbnail = base64.b64encode(buffered.getvalue()).decode('utf-8')
-
-            cap.release()
-            os.remove(temp_video_path)
+            image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            height = max(1, int(700 * image.height / image.width))
+            thumbnail = BytesIO()
+            image.resize((700, height), Image.LANCZOS).save(thumbnail, 'JPEG')
+            record.write({
+                'video_duration': f'{duration // 60}:{duration % 60:02d}',
+                'video_file_size': f'{round(len(video_data) / (1024 * 1024), 2)} MB',
+                'video_thumbnail': base64.b64encode(thumbnail.getvalue()),
+            })
