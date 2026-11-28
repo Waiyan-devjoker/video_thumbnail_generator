@@ -1,4 +1,3 @@
-import base64
 import math
 from io import BytesIO
 from pathlib import Path
@@ -9,6 +8,7 @@ from PIL import Image
 
 from odoo import _, fields, models
 from odoo.exceptions import ValidationError
+from odoo.tools.binary import BinaryBytes
 
 
 class ChannelVideo(models.Model):
@@ -23,11 +23,11 @@ class ChannelVideo(models.Model):
     video_duration = fields.Char(string='Video Duration')
 
     def action_generate_video_properties(self):
-        for record in self.with_context(bin_size=False):
+        for record in self:
             if not record.video_file:
                 continue
 
-            video_data = base64.b64decode(record.video_file)
+            video_data = record.video_file.content
             with TemporaryDirectory() as directory:
                 path = Path(directory) / 'video.mp4'
                 path.write_bytes(video_data)
@@ -54,9 +54,9 @@ class ChannelVideo(models.Model):
             image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             height = max(1, int(700 * image.height / image.width))
             thumbnail = BytesIO()
-            image.resize((700, height), Image.LANCZOS).save(thumbnail, 'JPEG')
+            image.resize((700, height), Image.Resampling.LANCZOS).save(thumbnail, 'JPEG')
             record.write({
                 'video_duration': f'{duration // 60}:{duration % 60:02d}',
                 'video_file_size': f'{round(len(video_data) / (1024 * 1024), 2)} MB',
-                'video_thumbnail': base64.b64encode(thumbnail.getvalue()),
+                'video_thumbnail': BinaryBytes(thumbnail.getvalue(), filename='thumbnail.jpg'),
             })

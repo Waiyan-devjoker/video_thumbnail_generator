@@ -1,4 +1,3 @@
-import base64
 from io import BytesIO
 from pathlib import Path
 
@@ -12,7 +11,7 @@ class TestVideoUpload(HttpCase):
 
     def test_upload(self):
         user = self.env.ref('base.user_admin')
-        key = self.env['res.users.apikeys'].with_user(user).sudo()._generate(None, 'upload test', False)
+        key = self.env['res.users.apikeys'].with_user(user).sudo()._generate('rpc', 'upload test', False)
         headers = {'Authorization': f'Bearer {key}'}
         url = '/api/upload_video'
         video = (Path(__file__).parent / 'short.mp4').read_bytes()
@@ -26,7 +25,7 @@ class TestVideoUpload(HttpCase):
         record.ensure_one()
         self.assertEqual(record.video_duration, '0:00')
         self.assertEqual(record.video_file_size, f'{round(len(video) / (1024 * 1024), 2)} MB')
-        with Image.open(BytesIO(base64.b64decode(record.video_thumbnail))) as image:
+        with Image.open(BytesIO(record.video_thumbnail.content)) as image:
             self.assertEqual(image.format, 'JPEG')
             self.assertEqual(image.width, 700)
 
